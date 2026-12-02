@@ -2435,11 +2435,12 @@ func TestGetThroughIPv4AliasInCompressedPath(t *testing.T) {
 	t.Run("after WriteTo", check)
 }
 
-// getRecord copies the aliased IPv4 bits by whole bytes.
-func TestIPv4AliasNetworksAreByteAligned(t *testing.T) {
+// getRecord copies the 4 aliased IPv4 bytes from the 16-byte address.
+func TestIPv4AliasNetworkLengths(t *testing.T) {
 	for _, network := range ipv4AliasNetworks {
 		prefix := netip.MustParsePrefix(network)
 		assert.Zero(t, prefix.Bits()%8, network)
+		assert.LessOrEqual(t, prefix.Bits(), 96, network)
 	}
 }
 

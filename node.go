@@ -680,7 +680,7 @@ func (t *Tree) getRecord(
 	case recordTypeAlias:
 		// Compressed paths below the IPv4 root store bits and depths at the
 		// root's position, ::/96. Move the aliased IPv4 bits there for the walk.
-		// Every alias network is byte-aligned.
+		// Every alias network is byte-aligned and no longer than /96.
 		var ipv4 [16]byte
 		copy(ipv4[12:], ip[depth/8:depth/8+4])
 		prefixLen, ipv4Record := t.getNode(r.nodeIndex, ipv4, 96)
