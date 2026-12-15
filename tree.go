@@ -4,17 +4,19 @@ package mmdbwriter
 
 import (
 	"bufio"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"math"
+	"math/bits"
 	"net/netip"
 	"os"
 	"slices"
 	"time"
 
 	"github.com/oschwald/maxminddb-golang/v2"
-	"go4.org/netipx"
 
 	"github.com/maxmind/mmdbwriter/v2/inserter"
 	"github.com/maxmind/mmdbwriter/v2/mmdbtype"
@@ -831,8 +833,9 @@ func (t *Tree) insertRange(
 		return errors.New("IPv6 ranges cannot be inserted into an IPv4 tree")
 	}
 
-	r := netipx.IPRangeFrom(start, end)
-	if !r.IsValid() {
+	start = start.WithZone("")
+	end = end.WithZone("")
+	if start.Is4() != end.Is4() || end.Less(start) {
 		return errors.New("start & end IPs did not give valid range")
 	}
 	iRec, err := t.newInsertRecord(recordType, resolver, node, value)
@@ -841,14 +844,62 @@ func (t *Tree) insertRange(
 	}
 	// The defer is the panic-safety net, as in insert.
 	defer iRec.releaseResolved()
-	subnets := r.Prefixes()
-	for _, subnet := range subnets {
+	for subnet := range rangePrefixes(start, end) {
 		err = t.insertPrepared(subnet, iRec)
 		if err != nil {
 			break
 		}
 	}
 	return t.finishInsert(iRec, err)
+}
+
+// rangePrefixes covers [start, end] with the fewest prefixes in address order.
+func rangePrefixes(start, end netip.Addr) iter.Seq[netip.Prefix] {
+	return func(yield func(netip.Prefix) bool) {
+		// Treat both families as 128-bit integers with an exclusive upper bound.
+		ip, limit := start.As16(), end.As16()
+		hi, lo := binary.BigEndian.Uint64(ip[:8]), binary.BigEndian.Uint64(ip[8:])
+		endLo, carry := bits.Add64(binary.BigEndian.Uint64(limit[8:]), 1, 0)
+		endHi := binary.BigEndian.Uint64(limit[:8]) + carry
+		addr := start
+		for {
+			// Trailing zeros give the largest aligned block.
+			hostBits := bits.TrailingZeros64(lo)
+			if lo == 0 {
+				hostBits += bits.TrailingZeros64(hi)
+			}
+
+			// Limit the block to the largest power of two that fits.
+			// Only the full IPv6 range has a length that wraps to zero.
+			leftLo, borrow := bits.Sub64(endLo, lo, 0)
+			leftHi := endHi - hi - borrow
+			if leftHi != 0 {
+				hostBits = min(hostBits, 64+bits.Len64(leftHi)-1)
+			} else if leftLo != 0 {
+				hostBits = min(hostBits, bits.Len64(leftLo)-1)
+			}
+			if !yield(netip.PrefixFrom(addr, addr.BitLen()-hostBits)) {
+				return
+			}
+
+			if hostBits < 64 {
+				lo, carry = bits.Add64(lo, 1<<hostBits, 0)
+				hi += carry
+			} else {
+				hi += 1 << (hostBits - 64)
+			}
+			if lo == endLo && hi == endHi {
+				return
+			}
+			binary.BigEndian.PutUint64(ip[8:], lo)
+			if start.Is4() {
+				addr = netip.AddrFrom4([4]byte(ip[12:]))
+			} else {
+				binary.BigEndian.PutUint64(ip[:8], hi)
+				addr = netip.AddrFrom16(ip)
+			}
+		}
+	}
 }
 
 func (t *Tree) insertStringNetwork(

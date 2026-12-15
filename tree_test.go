@@ -850,6 +850,21 @@ func TestTreeInsertRangeInvalidBounds(t *testing.T) {
 	}
 }
 
+func TestTreeInsertRangeIgnoresZones(t *testing.T) {
+	start := netip.MustParseAddr("2001:db8::1")
+	end := netip.MustParseAddr("2001:db8::6")
+	insert := func(start, end netip.Addr) []byte {
+		t.Helper()
+		tree, err := New(Options{BuildEpoch: 1, IncludeReservedNetworks: true})
+		require.NoError(t, err)
+		require.NoError(t, tree.InsertRange(start, end, mmdbtype.String("value")))
+		return writeTreeBytes(t, tree)
+	}
+	want := insert(start, end)
+	require.Equal(t, want, insert(start.WithZone("eth0"), end))
+	require.Equal(t, want, insert(start, end.WithZone("eth1")))
+}
+
 func TestTreeInsertRangePureFuncNonPrefixAligned(t *testing.T) {
 	tree, err := New(Options{IPVersion: 4, IncludeReservedNetworks: true})
 	require.NoError(t, err)
