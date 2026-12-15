@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go4.org/netipx"
 
 	"github.com/maxmind/mmdbwriter/v2/inserter"
 	"github.com/maxmind/mmdbwriter/v2/mmdbtype"
@@ -146,7 +145,7 @@ func FuzzInsertCursorMatchesRootWalk(f *testing.F) {
 			// merge postponed until finalization. Probe both ends and their neighbors.
 			for _, prefix := range []netip.Prefix{op.prefix, operations[0].prefix} {
 				start := prefix.Addr()
-				end := netipx.RangeOfPrefix(prefix).To()
+				end := lastAddr(prefix)
 				for _, addr := range []netip.Addr{start, start.Prev(), start.Next(), end, end.Next()} {
 					requireTreeLookup(t, candidate, control, addr)
 				}

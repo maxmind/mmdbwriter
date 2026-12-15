@@ -388,7 +388,6 @@ linters:
         - module: inet.af/netaddr
           recommendations:
             - net/netip
-            - go4.org/netipx
           reason: inet.af/netaddr has been deprecated.
         - module: github.com/jackc/pgconn
           reason: Use github.com/jackc/pgx/v5

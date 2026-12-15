@@ -3,6 +3,7 @@
 ## 2.0.0
 
 - Changed the module path to `github.com/maxmind/mmdbwriter/v2`.
+- The module no longer depends on `go4.org/netipx`.
 - Changed `Tree.Insert`, `Tree.InsertFunc`, `Tree.InsertRange`,
   `Tree.InsertRangeFunc`, and `Tree.Get` to use `net/netip` types instead of
   `net.IP` and `net.IPNet`. This removes conversion overhead for callers that

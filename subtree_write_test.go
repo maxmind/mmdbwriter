@@ -15,7 +15,6 @@ import (
 
 	"github.com/oschwald/maxminddb-golang/v2"
 	"github.com/stretchr/testify/require"
-	"go4.org/netipx"
 
 	"github.com/maxmind/mmdbwriter/v2/inserter"
 	"github.com/maxmind/mmdbwriter/v2/mmdbtype"
@@ -170,7 +169,7 @@ func TestDeduplicateSubtrees(t *testing.T) {
 						require.EqualValues(t, tree.nodeCount, right.Metadata.NodeCount)
 						verifySubtreeReaders(t, left, right)
 						for result := range right.Networks() {
-							for _, ip := range []netip.Addr{result.Prefix().Addr(), netipx.PrefixLastIP(result.Prefix())} {
+							for _, ip := range []netip.Addr{result.Prefix().Addr(), lastAddr(result.Prefix())} {
 								var value string
 								lookup := right.Lookup(ip)
 								require.NoError(t, lookup.Decode(&value))

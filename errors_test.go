@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go4.org/netipx"
 
 	"github.com/maxmind/mmdbwriter/v2/inserter"
 	"github.com/maxmind/mmdbwriter/v2/mmdbtype"
@@ -83,7 +82,7 @@ func TestInsertNetworkErrorAddressFamily(t *testing.T) {
 					require.NoError(t, err)
 
 					prefix := netip.MustParsePrefix(test.input)
-					ipRange := netipx.RangeOfPrefix(prefix)
+					start, end := prefix.Masked().Addr(), lastAddr(prefix)
 					value := mmdbtype.String("value")
 					withMetadata := func(_, replacement mmdbtype.DataType, _ inserter.Metadata) (mmdbtype.DataType, error) {
 						t.Error("inserter called for a blocked network")
@@ -97,18 +96,18 @@ func TestInsertNetworkErrorAddressFamily(t *testing.T) {
 					case "InsertFunc":
 						err = tree.InsertFunc(prefix, value, withMetadata)
 					case "InsertRange", "InsertRange with Options.Inserter":
-						err = tree.InsertRange(ipRange.From(), ipRange.To(), value)
+						err = tree.InsertRange(start, end, value)
 					case "InsertRangePureFunc":
 						err = tree.InsertRangePureFunc(
-							ipRange.From(),
-							ipRange.To(),
+							start,
+							end,
 							value,
 							inserter.Replace,
 						)
 					case "InsertRangeFunc":
 						err = tree.InsertRangeFunc(
-							ipRange.From(),
-							ipRange.To(),
+							start,
+							end,
 							value,
 							withMetadata,
 						)

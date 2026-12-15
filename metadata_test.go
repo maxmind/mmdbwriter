@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go4.org/netipx"
 
 	"github.com/maxmind/mmdbwriter/v2/inserter"
 	"github.com/maxmind/mmdbwriter/v2/mmdbtype"
@@ -1057,7 +1056,7 @@ func recordAtPrefix(t *testing.T, tree *Tree, prefix netip.Prefix) *record {
 
 func nextPrefixAddr(t *testing.T, prefix netip.Prefix) netip.Addr {
 	t.Helper()
-	next := netipx.RangeOfPrefix(prefix).To().Next()
+	next := lastAddr(prefix).Next()
 	require.True(t, next.IsValid(), "prefix %s has no following address", prefix)
 	return next
 }
