@@ -27,6 +27,9 @@
   IPv4-mapped address as IPv6, as a reader of the written database does. Before,
   `Get` looked it up as IPv4 and could return a value that the written database
   does not have at that address.
+- `Load` with `DisableIPv4Aliasing` now keeps a record at an IPv4-mapped network
+  where it is. Before, `Load` moved it to the IPv4 network, where it could
+  replace IPv4 data.
 - Split inserter callbacks into `inserter.PureFunc` and `inserter.Func`.
   - `PureFunc` receives the existing and new values. `Options.Inserter`, the
     default `Tree.Insert` and `Tree.InsertRange` paths, `Tree.InsertPureFunc`,

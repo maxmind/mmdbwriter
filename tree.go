@@ -386,6 +386,11 @@ func (t *Tree) normalizeLoadPrefix(prefix netip.Prefix) (netip.Prefix, error) {
 	if !prefix.Addr().Is4In6() {
 		return prefix, nil
 	}
+	// Without the alias, a loaded IPv4-mapped prefix is a real IPv6 record.
+	// As IPv4, it would replace the IPv4 data.
+	if t.treeDepth == 128 && t.disableIPv4Aliasing {
+		return prefix, nil
+	}
 
 	normalized, err := t.normalizeInsertPrefix(prefix)
 	if err != nil {

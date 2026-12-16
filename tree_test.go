@@ -1130,6 +1130,33 @@ func TestTreeGetInvalidOrWrongFamilyReturnsZeroPrefix(t *testing.T) {
 	assert.Nil(t, got)
 }
 
+func TestLoadKeepsIPv4MappedRecordsWithoutIPv4Aliasing(t *testing.T) {
+	opts := Options{DisableIPv4Aliasing: true, IncludeReservedNetworks: true}
+	tree, err := New(opts)
+	require.NoError(t, err)
+	require.NoError(t, tree.Insert(
+		netip.MustParsePrefix("1.2.3.0/24"),
+		mmdbtype.String("ipv4"),
+	))
+	// This range covers ::ffff:0:0/96 but not ::/96, where the tree stores
+	// IPv4.
+	require.NoError(t, tree.InsertRange(
+		netip.MustParseAddr("::fffe:0:1"),
+		netip.MustParseAddr("::1:0:0:5"),
+		mmdbtype.String("mapped"),
+	))
+
+	loaded, err := Load(writeTempDB(t, tree), opts)
+	require.NoError(t, err)
+
+	for _, tr := range []*Tree{tree, loaded} {
+		_, got := tr.Get(netip.MustParseAddr("1.2.3.4"))
+		assert.Equal(t, mmdbtype.String("ipv4"), got)
+		_, got = tr.Get(netip.MustParseAddr("::ffff:1.2.3.4"))
+		assert.Equal(t, mmdbtype.String("mapped"), got)
+	}
+}
+
 func TestLoadWrapsInsertErrorWithNetwork(t *testing.T) {
 	tree, err := New(Options{
 		DisableIPv4Aliasing:     true,
