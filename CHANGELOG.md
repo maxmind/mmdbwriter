@@ -13,6 +13,11 @@
   trees, IPv4-mapped prefixes at `/96` or longer are treated as IPv4 prefixes,
   IPv4-mapped prefixes shorter than `/96` are rejected, and aliased or reserved
   network errors report masked `netip.Prefix` values.
+- `Tree.InsertRange`, `Tree.InsertRangeFunc`, and `Tree.InsertRangePureFunc` now
+  skip a reserved or aliased network inside the range. Before, the insert failed
+  part of the way through if the network was one of the subnets of the range. A
+  range that is exactly such a network, or that starts or ends inside one, still
+  returns an error.
 - Split inserter callbacks into `inserter.PureFunc` and `inserter.Func`.
   - `PureFunc` receives the existing and new values. `Options.Inserter`, the
     default `Tree.Insert` and `Tree.InsertRange` paths, `Tree.InsertPureFunc`,

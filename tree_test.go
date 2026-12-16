@@ -868,6 +868,77 @@ func TestTreeInsertRangeIgnoresZones(t *testing.T) {
 	require.Equal(t, insert(start, start), insert(start.WithZone("eth0"), start))
 }
 
+func TestTreeInsertRangeSkipsReservedNetworks(t *testing.T) {
+	value := mmdbtype.String("value")
+	// 10.0.0.0/8 is one of the range's subnets for the first end only.
+	for _, end := range []string{"11.0.0.5", "12.0.0.5"} {
+		t.Run(end, func(t *testing.T) {
+			tree, err := New(Options{})
+			require.NoError(t, err)
+			require.NoError(t, tree.InsertRange(
+				netip.MustParseAddr("9.0.0.1"),
+				netip.MustParseAddr(end),
+				value,
+			))
+			for addr, want := range map[string]mmdbtype.DataType{
+				"9.0.0.1":  value,
+				"10.0.0.1": nil,
+				"11.0.0.1": value,
+			} {
+				_, got := tree.Get(netip.MustParseAddr(addr))
+				require.Equal(t, want, got, addr)
+			}
+		})
+	}
+}
+
+func TestTreeInsertRangeSkipsAliasedNetworks(t *testing.T) {
+	tree, err := New(Options{IncludeReservedNetworks: true})
+	require.NoError(t, err)
+
+	var inserted []string
+	err = tree.InsertRangeFunc(
+		netip.MustParseAddr("2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+		netip.MustParseAddr("2003::"),
+		mmdbtype.String("value"),
+		func(_, value mmdbtype.DataType, metadata inserter.Metadata) (mmdbtype.DataType, error) {
+			inserted = append(inserted, metadata.InsertedNetwork.String())
+			return value, nil
+		},
+	)
+	require.NoError(t, err)
+	require.Equal(
+		t,
+		[]string{"2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128", "2003::/128"},
+		inserted,
+	)
+}
+
+func TestTreeInsertRangeIntoReservedNetwork(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		start string
+		end   string
+	}{
+		{"whole network", "10.0.0.0", "10.255.255.255"},
+		{"end inside", "9.0.0.0", "10.0.0.5"},
+		{"start inside", "10.0.0.5", "11.0.0.0"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tree, err := New(Options{})
+			require.NoError(t, err)
+			err = tree.InsertRange(
+				netip.MustParseAddr(test.start),
+				netip.MustParseAddr(test.end),
+				mmdbtype.String("value"),
+			)
+			var reserved *ReservedNetworkError
+			require.ErrorAs(t, err, &reserved)
+			require.Equal(t, netip.MustParsePrefix("10.0.0.0/8"), reserved.ReservedNetwork)
+		})
+	}
+}
+
 func TestTreeInsertRangePureFuncNonPrefixAligned(t *testing.T) {
 	tree, err := New(Options{IPVersion: 4, IncludeReservedNetworks: true})
 	require.NoError(t, err)

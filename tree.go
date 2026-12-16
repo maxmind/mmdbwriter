@@ -742,6 +742,10 @@ func (t *Tree) getPrefixForAddr(addr netip.Addr, prefixLen int) netip.Prefix {
 
 // InsertRange is the same as Insert, except it will insert all subnets within
 // the range of IPs specified by `[start,end]`.
+//
+// A reserved or aliased network inside the range is skipped silently, unless
+// it is the whole range. A range that starts or ends inside such a network
+// returns an error, and the subnets already inserted keep their new values.
 func (t *Tree) InsertRange(
 	start netip.Addr,
 	end netip.Addr,
@@ -763,7 +767,8 @@ func (t *Tree) InsertRange(
 // range. Subnets are inserted sequentially, so metadata for a later subnet
 // reflects changes made by earlier subnets in the same call. A nil insertFunc
 // returns an error. The callback restrictions documented on InsertFunc apply
-// throughout the range.
+// throughout the range. Reserved and aliased networks are handled as in
+// InsertRange.
 func (t *Tree) InsertRangeFunc(
 	start netip.Addr,
 	end netip.Addr,
@@ -787,7 +792,8 @@ func (t *Tree) InsertRangeFunc(
 // within the range of IPs specified by `[start,end]`. Repeated argument pairs
 // may be memoized across the entire range, not just within one of its subnets.
 // A nil pureFunc returns an error. The callback restrictions documented on
-// InsertFunc apply throughout the range.
+// InsertFunc apply throughout the range. Reserved and aliased networks are
+// handled as in InsertRange.
 func (t *Tree) InsertRangePureFunc(
 	start netip.Addr,
 	end netip.Addr,
@@ -846,9 +852,16 @@ func (t *Tree) insertRange(
 	defer iRec.releaseResolved()
 	for subnet := range rangePrefixes(start, end) {
 		err = t.insertPrepared(subnet, iRec)
-		if err != nil {
+		if err == nil {
+			continue
+		}
+		// Skip a reserved or aliased network inside the range, as insert does
+		// for one inside a wider prefix.
+		wholeRange := subnet.Addr() == start && subnet.Contains(end)
+		if wholeRange || !isBlockedNetwork(err) {
 			break
 		}
+		err = nil
 	}
 	return t.finishInsert(iRec, err)
 }
@@ -900,6 +913,18 @@ func rangePrefixes(start, end netip.Addr) iter.Seq[netip.Prefix] {
 			}
 		}
 	}
+}
+
+// isBlockedNetwork reports whether err is for an insert of exactly a reserved
+// or aliased network, not an insert inside one.
+func isBlockedNetwork(err error) bool {
+	if reserved, ok := errors.AsType[*ReservedNetworkError](err); ok {
+		return reserved.InsertedNetwork == reserved.ReservedNetwork
+	}
+	if aliased, ok := errors.AsType[*AliasedNetworkError](err); ok {
+		return aliased.InsertedNetwork == aliased.AliasedNetwork
+	}
+	return false
 }
 
 func (t *Tree) insertStringNetwork(
