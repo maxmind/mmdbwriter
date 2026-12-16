@@ -850,31 +850,9 @@ func (t *Tree) insertRange(
 	t.mutating = true
 	defer func() { t.mutating = false }()
 
-	if !start.IsValid() {
-		return errors.New("start IP is invalid")
-	}
-	if !end.IsValid() {
-		return errors.New("end IP is invalid")
-	}
-	start = start.WithZone("")
-	end = end.WithZone("")
-	unmappedStart, unmappedEnd := start.Unmap(), end.Unmap()
-	if unmappedStart.Is4() == unmappedEnd.Is4() {
-		start, end = unmappedStart, unmappedEnd
-	}
-	if t.treeDepth == 32 && (!start.Is4() || !end.Is4()) {
-		return errors.New("IPv6 ranges cannot be inserted into an IPv4 tree")
-	}
-
-	// An IPv6 range may cover all IPv4-mapped addresses, as a prefix shorter
-	// than /96 can. It cannot start or end inside them.
-	if start.Is4() != end.Is4() ||
-		(start.Is4In6() && start != ipv4MappedFirst) ||
-		(end.Is4In6() && end != ipv4MappedLast) {
-		return errors.New("start & end IPs mix IPv4 and IPv6 addresses")
-	}
-	if end.Less(start) {
-		return errors.New("start & end IPs did not give valid range")
+	start, end, err := t.normalizeRange(start, end)
+	if err != nil {
+		return err
 	}
 	iRec, err := t.newInsertRecord(recordType, resolver, node, value)
 	if err != nil {
@@ -896,6 +874,41 @@ func (t *Tree) insertRange(
 		err = nil
 	}
 	return t.finishInsert(iRec, err)
+}
+
+// normalizeRange validates the bounds of a range and returns them without
+// zones, as IPv4 addresses if both are IPv4 or IPv4-mapped.
+func (t *Tree) normalizeRange(
+	start, end netip.Addr,
+) (first, last netip.Addr, err error) {
+	var zero netip.Addr
+	if !start.IsValid() {
+		return zero, zero, errors.New("start IP is invalid")
+	}
+	if !end.IsValid() {
+		return zero, zero, errors.New("end IP is invalid")
+	}
+	start = start.WithZone("")
+	end = end.WithZone("")
+	unmappedStart, unmappedEnd := start.Unmap(), end.Unmap()
+	if unmappedStart.Is4() == unmappedEnd.Is4() {
+		start, end = unmappedStart, unmappedEnd
+	}
+	if t.treeDepth == 32 && (!start.Is4() || !end.Is4()) {
+		return zero, zero, errors.New("IPv6 ranges cannot be inserted into an IPv4 tree")
+	}
+
+	// An IPv6 range may cover all IPv4-mapped addresses, as a prefix shorter
+	// than /96 can. It cannot start or end inside them.
+	if start.Is4() != end.Is4() ||
+		(start.Is4In6() && start != ipv4MappedFirst) ||
+		(end.Is4In6() && end != ipv4MappedLast) {
+		return zero, zero, errors.New("start & end IPs mix IPv4 and IPv6 addresses")
+	}
+	if end.Less(start) {
+		return zero, zero, errors.New("start & end IPs did not give valid range")
+	}
+	return start, end, nil
 }
 
 // rangePrefixes covers [start, end] with the fewest prefixes in address order.
