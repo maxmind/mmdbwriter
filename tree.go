@@ -1028,8 +1028,9 @@ func (t *Tree) insertReservedNetworks() error {
 // to, but not necessarily the same objects as, the inserted values. Call Copy
 // before modifying one.
 //
-// An IPv4-mapped address is looked up as IPv4. If DisableIPv4Aliasing is set,
-// it is looked up as IPv6 instead, as a reader of the written database does.
+// An IPv4-mapped address is looked up as IPv4. On an IPv6 tree with
+// DisableIPv4Aliasing, it is looked up as IPv6 instead, as a reader of the
+// written database does.
 //
 // See [Tree] for concurrency requirements.
 func (t *Tree) Get(ip netip.Addr) (netip.Prefix, mmdbtype.DataType) {
