@@ -89,6 +89,8 @@ func FuzzRangePrefixes(f *testing.F) {
 }
 
 func TestLastAddr(t *testing.T) {
+	require.Equal(t, netip.Addr{}, lastAddr(netip.Prefix{}))
+
 	for _, test := range []struct {
 		prefix string
 		want   string
@@ -140,6 +142,9 @@ func checkRangePrefixes(t *testing.T, start, end netip.Addr) {
 }
 
 func lastAddr(prefix netip.Prefix) netip.Addr {
+	if !prefix.IsValid() {
+		return netip.Addr{}
+	}
 	addr := prefix.Addr()
 	ip := addr.As16()
 	hostBits := addr.BitLen() - prefix.Bits()
