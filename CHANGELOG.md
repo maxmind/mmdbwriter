@@ -22,7 +22,9 @@
   or ends at `::ffff:ffff:ffff`, so that a range can cover all IPv4-mapped
   addresses. Before, a range with one IPv4-mapped IP and one IPv6 IP returned an
   error. A range that starts or ends at another IPv4-mapped address and has an
-  IPv6 IP at the other end still returns an error.
+  IPv6 IP at the other end still returns an error. A range that covers the
+  IPv4-mapped addresses is an IPv6 range. That part of the range does not change
+  IPv4 data, and its callbacks see IPv6 subnets.
 - On an IPv6 tree with `DisableIPv4Aliasing`, `Tree.Get` now looks up an
   IPv4-mapped address as IPv6, as a reader of the written database does. Before,
   `Get` looked it up as IPv4 and could return a value that the written database

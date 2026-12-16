@@ -764,7 +764,8 @@ func (t *Tree) getPrefixForAddr(addr netip.Addr, prefixLen int) netip.Prefix {
 //
 // If both IPs are IPv4 or IPv4-mapped, the range is an IPv4 range. An IPv6
 // range may cover all IPv4-mapped addresses, but it cannot start or end inside
-// them.
+// them. The IPv4-mapped part of such a range does not change IPv4 data. It is
+// an alias, which is skipped, or an IPv6 network if IPv4 aliasing is disabled.
 //
 // A reserved or aliased network inside the range is skipped silently, unless
 // it is the whole range. A range that starts or ends inside such a network

@@ -917,6 +917,24 @@ func TestTreeInsertRangeCoversIPv4MappedSpace(t *testing.T) {
 	}
 }
 
+func TestTreeInsertRangeReportsIPv4MappedSubnetAsIPv6(t *testing.T) {
+	tree, err := New(Options{DisableIPv4Aliasing: true, IncludeReservedNetworks: true})
+	require.NoError(t, err)
+
+	var inserted []string
+	err = tree.InsertRangeFunc(
+		netip.MustParseAddr("::ffff:0:0"),
+		netip.MustParseAddr("::1:0:0:0"),
+		mmdbtype.String("value"),
+		func(_, value mmdbtype.DataType, metadata inserter.Metadata) (mmdbtype.DataType, error) {
+			inserted = append(inserted, metadata.InsertedNetwork.String())
+			return value, nil
+		},
+	)
+	require.NoError(t, err)
+	require.Equal(t, []string{"::ffff:0.0.0.0/96", "::1:0:0:0/128"}, inserted)
+}
+
 func TestTreeInsertRangeIPv4MappedEndpoints(t *testing.T) {
 	tree, err := New(Options{IncludeReservedNetworks: true})
 	require.NoError(t, err)
