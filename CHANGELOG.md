@@ -3,6 +3,7 @@
 ## 2.0.0
 
 - Changed the module path to `github.com/maxmind/mmdbwriter/v2`.
+- The module no longer depends on `go4.org/netipx`.
 - Changed `Tree.Insert`, `Tree.InsertFunc`, `Tree.InsertRange`,
   `Tree.InsertRangeFunc`, and `Tree.Get` to use `net/netip` types instead of
   `net.IP` and `net.IPNet`. This removes conversion overhead for callers that
@@ -12,6 +13,26 @@
   trees, IPv4-mapped prefixes at `/96` or longer are treated as IPv4 prefixes,
   IPv4-mapped prefixes shorter than `/96` are rejected, and aliased or reserved
   network errors report masked `netip.Prefix` values.
+- `Tree.InsertRange`, `Tree.InsertRangeFunc`, and `Tree.InsertRangePureFunc` now
+  skip a reserved or aliased network inside the range. Before, the insert failed
+  part of the way through if the network was one of the subnets of the range. A
+  range that is exactly such a network, or that starts or ends inside one, still
+  returns an error.
+- The range insert methods now accept an IPv6 range that starts at `::ffff:0:0`
+  or ends at `::ffff:ffff:ffff`, so that a range can cover all IPv4-mapped
+  addresses. Before, a range with one IPv4-mapped IP and one IPv6 IP returned an
+  error. A range that starts or ends at another IPv4-mapped address and has an
+  IPv6 IP at the other end still returns an error. In an IPv6 range that covers
+  the IPv4-mapped addresses, that part does not change IPv4 data, and its
+  callbacks see an IPv6 subnet. A range with two IPv4-mapped ends is an IPv4
+  range.
+- On an IPv6 tree with `DisableIPv4Aliasing`, `Tree.Get` now looks up an
+  IPv4-mapped address as IPv6, as a reader of the written database does. Before,
+  `Get` looked it up as IPv4 and could return a value that the written database
+  does not have at that address.
+- `Load` with `DisableIPv4Aliasing` now keeps a record at an IPv4-mapped network
+  where it is. Before, `Load` moved it to the IPv4 network, where it could
+  replace IPv4 data.
 - Split inserter callbacks into `inserter.PureFunc` and `inserter.Func`.
   - `PureFunc` receives the existing and new values. `Options.Inserter`, the
     default `Tree.Insert` and `Tree.InsertRange` paths, `Tree.InsertPureFunc`,

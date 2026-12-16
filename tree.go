@@ -4,17 +4,19 @@ package mmdbwriter
 
 import (
 	"bufio"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"math"
+	"math/bits"
 	"net/netip"
 	"os"
 	"slices"
 	"time"
 
 	"github.com/oschwald/maxminddb-golang/v2"
-	"go4.org/netipx"
 
 	"github.com/maxmind/mmdbwriter/v2/inserter"
 	"github.com/maxmind/mmdbwriter/v2/mmdbtype"
@@ -43,6 +45,10 @@ type Options struct {
 	// DisableIPv4Aliasing will disable the IPv4 aliasing in IPv6 trees. This
 	// aliasing maps some IPv6 networks to the IPv4 network, e.g.,
 	// ::ffff:0:0/96.
+	//
+	// Insert still stores an IPv4-mapped prefix at /96 or longer as IPv4. A
+	// reader of the written database does not find it at the IPv4-mapped
+	// address, and neither does Get.
 	DisableIPv4Aliasing bool
 
 	// IncludeReservedNetworks will allow reserved networks to be added to the
@@ -126,8 +132,11 @@ type Tree struct {
 	valueStore              *valueStore
 	description             map[string]string
 	disableMetadataPointers bool
-	ipVersion               int
-	languages               []string
+	// disableIPv4Aliasing means the written tree has no alias for the
+	// IPv4-mapped addresses, so lookups must not unmap them.
+	disableIPv4Aliasing bool
+	ipVersion           int
+	languages           []string
 	// recordSize is the configured record size. Zero makes each WriteTo call
 	// choose the smallest size that fits.
 	recordSize int
@@ -176,6 +185,7 @@ func New(opts Options) (*Tree, error) {
 		databaseType:            opts.DatabaseType,
 		description:             map[string]string{},
 		disableMetadataPointers: opts.DisableMetadataPointers,
+		disableIPv4Aliasing:     opts.DisableIPv4Aliasing,
 		ipVersion:               6,
 		nodeBlocks:              [][]node{make([]node, nodeBlockSize)},
 		nodeCountAllocated:      1,
@@ -374,6 +384,11 @@ func (t *Tree) normalizeLoadPrefix(prefix netip.Prefix) (netip.Prefix, error) {
 		return netip.Prefix{}, errors.New("loaded prefix is invalid")
 	}
 	if !prefix.Addr().Is4In6() {
+		return prefix, nil
+	}
+	// Without the alias, a loaded IPv4-mapped prefix is a real IPv6 record.
+	// As IPv4, it would replace the IPv4 data.
+	if t.treeDepth == 128 && t.disableIPv4Aliasing {
 		return prefix, nil
 	}
 
@@ -699,7 +714,9 @@ func (t *Tree) lookupIP(addr netip.Addr) ([16]byte, bool) {
 		return ip, true
 	}
 
-	addr = addr.Unmap()
+	if !t.disableIPv4Aliasing {
+		addr = addr.Unmap()
+	}
 	ip, _ := t.addrInsertIP(addr, addr.BitLen())
 	return ip, true
 }
@@ -721,7 +738,11 @@ func (t *Tree) getPrefixForAddr(addr netip.Addr, prefixLen int) netip.Prefix {
 		return prefix
 	}
 
-	if unmapped := addr.Unmap(); unmapped.Is4() {
+	unmapped := addr
+	if !t.disableIPv4Aliasing {
+		unmapped = addr.Unmap()
+	}
+	if unmapped.Is4() {
 		if prefixLen >= 96 {
 			prefixLen -= 96
 			addr = unmapped
@@ -740,6 +761,15 @@ func (t *Tree) getPrefixForAddr(addr netip.Addr, prefixLen int) netip.Prefix {
 
 // InsertRange is the same as Insert, except it will insert all subnets within
 // the range of IPs specified by `[start,end]`.
+//
+// If both IPs are IPv4 or IPv4-mapped, the range is an IPv4 range. An IPv6
+// range may cover all IPv4-mapped addresses, but it cannot start or end inside
+// them. The IPv4-mapped part of such a range does not change IPv4 data. It is
+// an alias, which is skipped, or an IPv6 network if IPv4 aliasing is disabled.
+//
+// A reserved or aliased network inside the range is skipped silently, unless
+// it is the whole range. A range that starts or ends inside such a network
+// returns an error, and the subnets already inserted keep their new values.
 func (t *Tree) InsertRange(
 	start netip.Addr,
 	end netip.Addr,
@@ -761,7 +791,8 @@ func (t *Tree) InsertRange(
 // range. Subnets are inserted sequentially, so metadata for a later subnet
 // reflects changes made by earlier subnets in the same call. A nil insertFunc
 // returns an error. The callback restrictions documented on InsertFunc apply
-// throughout the range.
+// throughout the range. Reserved and aliased networks are handled as in
+// InsertRange.
 func (t *Tree) InsertRangeFunc(
 	start netip.Addr,
 	end netip.Addr,
@@ -785,7 +816,8 @@ func (t *Tree) InsertRangeFunc(
 // within the range of IPs specified by `[start,end]`. Repeated argument pairs
 // may be memoized across the entire range, not just within one of its subnets.
 // A nil pureFunc returns an error. The callback restrictions documented on
-// InsertFunc apply throughout the range.
+// InsertFunc apply throughout the range. Reserved and aliased networks are
+// handled as in InsertRange.
 func (t *Tree) InsertRangePureFunc(
 	start netip.Addr,
 	end netip.Addr,
@@ -805,6 +837,11 @@ func (t *Tree) InsertRangePureFunc(
 	)
 }
 
+var (
+	ipv4MappedFirst = netip.MustParseAddr("::ffff:0.0.0.0")
+	ipv4MappedLast  = netip.MustParseAddr("::ffff:255.255.255.255")
+)
+
 func (t *Tree) insertRange(
 	start netip.Addr,
 	end netip.Addr,
@@ -819,21 +856,9 @@ func (t *Tree) insertRange(
 	t.mutating = true
 	defer func() { t.mutating = false }()
 
-	if !start.IsValid() {
-		return errors.New("start IP is invalid")
-	}
-	if !end.IsValid() {
-		return errors.New("end IP is invalid")
-	}
-	start = start.Unmap()
-	end = end.Unmap()
-	if t.treeDepth == 32 && (!start.Is4() || !end.Is4()) {
-		return errors.New("IPv6 ranges cannot be inserted into an IPv4 tree")
-	}
-
-	r := netipx.IPRangeFrom(start, end)
-	if !r.IsValid() {
-		return errors.New("start & end IPs did not give valid range")
+	start, end, err := t.normalizeRange(start, end)
+	if err != nil {
+		return err
 	}
 	iRec, err := t.newInsertRecord(recordType, resolver, node, value)
 	if err != nil {
@@ -841,14 +866,108 @@ func (t *Tree) insertRange(
 	}
 	// The defer is the panic-safety net, as in insert.
 	defer iRec.releaseResolved()
-	subnets := r.Prefixes()
-	for _, subnet := range subnets {
+	// Skip a reserved or aliased network inside the range, as insert does for
+	// one inside a wider prefix. If it is the whole range, return its error.
+	iRec.skipBlocked = !isPrefixRange(start, end)
+	for subnet := range rangePrefixes(start, end) {
 		err = t.insertPrepared(subnet, iRec)
 		if err != nil {
 			break
 		}
 	}
 	return t.finishInsert(iRec, err)
+}
+
+// normalizeRange validates the bounds of a range and returns them without
+// zones, as IPv4 addresses if both are IPv4 or IPv4-mapped.
+func (t *Tree) normalizeRange(
+	start, end netip.Addr,
+) (first, last netip.Addr, err error) {
+	var zero netip.Addr
+	if !start.IsValid() {
+		return zero, zero, errors.New("start IP is invalid")
+	}
+	if !end.IsValid() {
+		return zero, zero, errors.New("end IP is invalid")
+	}
+	start = start.WithZone("")
+	end = end.WithZone("")
+	unmappedStart, unmappedEnd := start.Unmap(), end.Unmap()
+	if unmappedStart.Is4() == unmappedEnd.Is4() {
+		start, end = unmappedStart, unmappedEnd
+	}
+	if t.treeDepth == 32 && (!start.Is4() || !end.Is4()) {
+		return zero, zero, errors.New("IPv6 ranges cannot be inserted into an IPv4 tree")
+	}
+
+	// An IPv6 range may cover all IPv4-mapped addresses, as a prefix shorter
+	// than /96 can. It cannot start or end inside them.
+	if start.Is4() != end.Is4() ||
+		(start.Is4In6() && start != ipv4MappedFirst) ||
+		(end.Is4In6() && end != ipv4MappedLast) {
+		return zero, zero, errors.New("start & end IPs mix IPv4 and IPv6 addresses")
+	}
+	if end.Less(start) {
+		return zero, zero, errors.New("start & end IPs did not give valid range")
+	}
+	return start, end, nil
+}
+
+// isPrefixRange reports whether [start, end] is exactly one prefix.
+func isPrefixRange(start, end netip.Addr) bool {
+	for subnet := range rangePrefixes(start, end) {
+		return subnet.Contains(end)
+	}
+	return false
+}
+
+// rangePrefixes covers [start, end] with the fewest prefixes in address order.
+func rangePrefixes(start, end netip.Addr) iter.Seq[netip.Prefix] {
+	return func(yield func(netip.Prefix) bool) {
+		// Treat both families as 128-bit integers with an exclusive upper bound.
+		ip, limit := start.As16(), end.As16()
+		hi, lo := binary.BigEndian.Uint64(ip[:8]), binary.BigEndian.Uint64(ip[8:])
+		endLo, carry := bits.Add64(binary.BigEndian.Uint64(limit[8:]), 1, 0)
+		endHi := binary.BigEndian.Uint64(limit[:8]) + carry
+		addr := start
+		for {
+			// Trailing zeros give the largest aligned block.
+			hostBits := bits.TrailingZeros64(lo)
+			if lo == 0 {
+				hostBits += bits.TrailingZeros64(hi)
+			}
+
+			// Limit the block to the largest power of two that fits.
+			// Only the full IPv6 range has a length that wraps to zero.
+			leftLo, borrow := bits.Sub64(endLo, lo, 0)
+			leftHi := endHi - hi - borrow
+			if leftHi != 0 {
+				hostBits = min(hostBits, 64+bits.Len64(leftHi)-1)
+			} else if leftLo != 0 {
+				hostBits = min(hostBits, bits.Len64(leftLo)-1)
+			}
+			if !yield(netip.PrefixFrom(addr, addr.BitLen()-hostBits)) {
+				return
+			}
+
+			if hostBits < 64 {
+				lo, carry = bits.Add64(lo, 1<<hostBits, 0)
+				hi += carry
+			} else {
+				hi += 1 << (hostBits - 64)
+			}
+			if lo == endLo && hi == endHi {
+				return
+			}
+			binary.BigEndian.PutUint64(ip[8:], lo)
+			if start.Is4() {
+				addr = netip.AddrFrom4([4]byte(ip[12:]))
+			} else {
+				binary.BigEndian.PutUint64(ip[:8], hi)
+				addr = netip.AddrFrom16(ip)
+			}
+		}
+	}
 }
 
 func (t *Tree) insertStringNetwork(
@@ -914,6 +1033,10 @@ func (t *Tree) insertReservedNetworks() error {
 // is the zero value. Returned values are shared, read-only views that are equal
 // to, but not necessarily the same objects as, the inserted values. Call Copy
 // before modifying one.
+//
+// An IPv4-mapped address is looked up as IPv4. On an IPv6 tree with
+// DisableIPv4Aliasing, it is looked up as IPv6 instead, as a reader of the
+// written database does.
 //
 // See [Tree] for concurrency requirements.
 func (t *Tree) Get(ip netip.Addr) (netip.Prefix, mmdbtype.DataType) {

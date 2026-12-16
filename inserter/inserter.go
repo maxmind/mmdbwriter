@@ -57,7 +57,8 @@ type Metadata struct {
 	// with an IPv4-mapped prefix at /96 or longer reported as IPv4. Inserting
 	// ::ffff:1.2.3.4/120 therefore reports 1.2.3.0/24, so comparing this
 	// against the prefix passed to the insert method can surprise. For a range
-	// insert, it is the individual prefix into which the range decomposed.
+	// insert, it is the individual prefix into which the range decomposed. An
+	// IPv6 range that covers the IPv4-mapped addresses reports them as IPv6.
 	InsertedNetwork netip.Prefix
 
 	// ExistingDepth is the depth in tree bits of the record that held the
