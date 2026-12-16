@@ -743,6 +743,10 @@ func (t *Tree) getPrefixForAddr(addr netip.Addr, prefixLen int) netip.Prefix {
 // InsertRange is the same as Insert, except it will insert all subnets within
 // the range of IPs specified by `[start,end]`.
 //
+// If both IPs are IPv4 or IPv4-mapped, the range is an IPv4 range. An IPv6
+// range may cover all IPv4-mapped addresses, but it cannot start or end inside
+// them.
+//
 // A reserved or aliased network inside the range is skipped silently, unless
 // it is the whole range. A range that starts or ends inside such a network
 // returns an error, and the subnets already inserted keep their new values.
@@ -813,6 +817,11 @@ func (t *Tree) InsertRangePureFunc(
 	)
 }
 
+var (
+	ipv4MappedFirst = netip.MustParseAddr("::ffff:0.0.0.0")
+	ipv4MappedLast  = netip.MustParseAddr("::ffff:255.255.255.255")
+)
+
 func (t *Tree) insertRange(
 	start netip.Addr,
 	end netip.Addr,
@@ -833,15 +842,24 @@ func (t *Tree) insertRange(
 	if !end.IsValid() {
 		return errors.New("end IP is invalid")
 	}
-	start = start.Unmap()
-	end = end.Unmap()
+	start = start.WithZone("")
+	end = end.WithZone("")
+	unmappedStart, unmappedEnd := start.Unmap(), end.Unmap()
+	if unmappedStart.Is4() == unmappedEnd.Is4() {
+		start, end = unmappedStart, unmappedEnd
+	}
 	if t.treeDepth == 32 && (!start.Is4() || !end.Is4()) {
 		return errors.New("IPv6 ranges cannot be inserted into an IPv4 tree")
 	}
 
-	start = start.WithZone("")
-	end = end.WithZone("")
-	if start.Is4() != end.Is4() || end.Less(start) {
+	// An IPv6 range may cover all IPv4-mapped addresses, as a prefix shorter
+	// than /96 can. It cannot start or end inside them.
+	if start.Is4() != end.Is4() ||
+		(start.Is4In6() && start != ipv4MappedFirst) ||
+		(end.Is4In6() && end != ipv4MappedLast) {
+		return errors.New("start & end IPs mix IPv4 and IPv6 addresses")
+	}
+	if end.Less(start) {
 		return errors.New("start & end IPs did not give valid range")
 	}
 	iRec, err := t.newInsertRecord(recordType, resolver, node, value)

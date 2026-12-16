@@ -18,6 +18,11 @@
   part of the way through if the network was one of the subnets of the range. A
   range that is exactly such a network, or that starts or ends inside one, still
   returns an error.
+- The range insert methods now accept an IPv6 range that starts at `::ffff:0:0`
+  or ends at `::ffff:ffff:ffff`, so that a range can cover all IPv4-mapped
+  addresses. Before, a range with one IPv4-mapped IP and one IPv6 IP returned an
+  error. A range that starts or ends at another IPv4-mapped address and has an
+  IPv6 IP at the other end still returns an error.
 - Split inserter callbacks into `inserter.PureFunc` and `inserter.Func`.
   - `PureFunc` receives the existing and new values. `Options.Inserter`, the
     default `Tree.Insert` and `Tree.InsertRange` paths, `Tree.InsertPureFunc`,

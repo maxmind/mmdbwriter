@@ -838,7 +838,19 @@ func TestTreeInsertRangeInvalidBounds(t *testing.T) {
 			name:          "mixed address families",
 			start:         netip.MustParseAddr("1.2.3.4"),
 			end:           netip.MustParseAddr("2001:db8::1"),
-			expectedError: "start & end IPs did not give valid range",
+			expectedError: "start & end IPs mix IPv4 and IPv6 addresses",
+		},
+		{
+			name:          "end inside IPv4-mapped space",
+			start:         netip.MustParseAddr("::1"),
+			end:           netip.MustParseAddr("::ffff:1.2.3.4"),
+			expectedError: "start & end IPs mix IPv4 and IPv6 addresses",
+		},
+		{
+			name:          "start inside IPv4-mapped space",
+			start:         netip.MustParseAddr("::ffff:1.2.3.4"),
+			end:           netip.MustParseAddr("::1:0:0:0"),
+			expectedError: "start & end IPs mix IPv4 and IPv6 addresses",
 		},
 	}
 
@@ -866,6 +878,56 @@ func TestTreeInsertRangeIgnoresZones(t *testing.T) {
 
 	// Equal addresses compare by zone, so a zoned start sorts after the end.
 	require.Equal(t, insert(start, start), insert(start.WithZone("eth0"), start))
+}
+
+func TestTreeInsertRangeCoversIPv4MappedSpace(t *testing.T) {
+	value := mmdbtype.String("value")
+	ipv4 := mmdbtype.String("ipv4")
+	for _, test := range []struct {
+		start    string
+		end      string
+		inside   string
+		wantIPv4 mmdbtype.DataType
+	}{
+		// This range also covers ::/96, where the tree stores IPv4.
+		{"::1", "::ffff:ffff:ffff", "::fffe:0:1", value},
+		{"::ffff:0:0", "::1:0:0:0", "::1:0:0:0", ipv4},
+	} {
+		for _, disableAliasing := range []bool{false, true} {
+			name := fmt.Sprintf("%s-%s/%t", test.start, test.end, disableAliasing)
+			t.Run(name, func(t *testing.T) {
+				tree, err := New(Options{
+					DisableIPv4Aliasing:     disableAliasing,
+					IncludeReservedNetworks: true,
+				})
+				require.NoError(t, err)
+				require.NoError(t, tree.Insert(netip.MustParsePrefix("128.0.0.0/1"), ipv4))
+				require.NoError(t, tree.InsertRange(
+					netip.MustParseAddr(test.start),
+					netip.MustParseAddr(test.end),
+					value,
+				))
+
+				_, got := tree.Get(netip.MustParseAddr(test.inside))
+				require.Equal(t, value, got)
+				_, got = tree.Get(netip.MustParseAddr("128.0.0.1"))
+				require.Equal(t, test.wantIPv4, got)
+			})
+		}
+	}
+}
+
+func TestTreeInsertRangeIPv4MappedEndpoints(t *testing.T) {
+	tree, err := New(Options{IncludeReservedNetworks: true})
+	require.NoError(t, err)
+	require.NoError(t, tree.InsertRange(
+		netip.MustParseAddr("::ffff:1.2.3.0"),
+		netip.MustParseAddr("1.2.3.255"),
+		mmdbtype.String("value"),
+	))
+	network, value := tree.Get(netip.MustParseAddr("1.2.3.4"))
+	require.Equal(t, netip.MustParsePrefix("1.2.3.0/24"), network)
+	require.Equal(t, mmdbtype.String("value"), value)
 }
 
 func TestTreeInsertRangeSkipsReservedNetworks(t *testing.T) {
