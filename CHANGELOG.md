@@ -23,6 +23,10 @@
   addresses. Before, a range with one IPv4-mapped IP and one IPv6 IP returned an
   error. A range that starts or ends at another IPv4-mapped address and has an
   IPv6 IP at the other end still returns an error.
+- On a tree with `DisableIPv4Aliasing`, `Tree.Get` now looks up an IPv4-mapped
+  address as IPv6, as a reader of the written database does. Before, `Get`
+  looked it up as IPv4 and could return a value that the written database does
+  not have at that address.
 - Split inserter callbacks into `inserter.PureFunc` and `inserter.Func`.
   - `PureFunc` receives the existing and new values. `Options.Inserter`, the
     default `Tree.Insert` and `Tree.InsertRange` paths, `Tree.InsertPureFunc`,

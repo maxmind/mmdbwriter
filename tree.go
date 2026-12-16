@@ -45,6 +45,10 @@ type Options struct {
 	// DisableIPv4Aliasing will disable the IPv4 aliasing in IPv6 trees. This
 	// aliasing maps some IPv6 networks to the IPv4 network, e.g.,
 	// ::ffff:0:0/96.
+	//
+	// Insert still stores an IPv4-mapped prefix at /96 or longer as IPv4. A
+	// reader of the written database does not find it at the IPv4-mapped
+	// address, and neither does Get.
 	DisableIPv4Aliasing bool
 
 	// IncludeReservedNetworks will allow reserved networks to be added to the
@@ -128,8 +132,11 @@ type Tree struct {
 	valueStore              *valueStore
 	description             map[string]string
 	disableMetadataPointers bool
-	ipVersion               int
-	languages               []string
+	// disableIPv4Aliasing means the written tree has no alias for the
+	// IPv4-mapped addresses, so lookups must not unmap them.
+	disableIPv4Aliasing bool
+	ipVersion           int
+	languages           []string
 	// recordSize is the configured record size. Zero makes each WriteTo call
 	// choose the smallest size that fits.
 	recordSize int
@@ -178,6 +185,7 @@ func New(opts Options) (*Tree, error) {
 		databaseType:            opts.DatabaseType,
 		description:             map[string]string{},
 		disableMetadataPointers: opts.DisableMetadataPointers,
+		disableIPv4Aliasing:     opts.DisableIPv4Aliasing,
 		ipVersion:               6,
 		nodeBlocks:              [][]node{make([]node, nodeBlockSize)},
 		nodeCountAllocated:      1,
@@ -701,7 +709,9 @@ func (t *Tree) lookupIP(addr netip.Addr) ([16]byte, bool) {
 		return ip, true
 	}
 
-	addr = addr.Unmap()
+	if !t.disableIPv4Aliasing {
+		addr = addr.Unmap()
+	}
 	ip, _ := t.addrInsertIP(addr, addr.BitLen())
 	return ip, true
 }
@@ -723,7 +733,11 @@ func (t *Tree) getPrefixForAddr(addr netip.Addr, prefixLen int) netip.Prefix {
 		return prefix
 	}
 
-	if unmapped := addr.Unmap(); unmapped.Is4() {
+	unmapped := addr
+	if !t.disableIPv4Aliasing {
+		unmapped = addr.Unmap()
+	}
+	if unmapped.Is4() {
 		if prefixLen >= 96 {
 			prefixLen -= 96
 			addr = unmapped
@@ -1008,6 +1022,9 @@ func (t *Tree) insertReservedNetworks() error {
 // is the zero value. Returned values are shared, read-only views that are equal
 // to, but not necessarily the same objects as, the inserted values. Call Copy
 // before modifying one.
+//
+// An IPv4-mapped address is looked up as IPv4. If DisableIPv4Aliasing is set,
+// it is looked up as IPv6 instead, as a reader of the written database does.
 //
 // See [Tree] for concurrency requirements.
 func (t *Tree) Get(ip netip.Addr) (netip.Prefix, mmdbtype.DataType) {

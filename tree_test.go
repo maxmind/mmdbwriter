@@ -2550,6 +2550,54 @@ func TestGet_IPv4MappedIn128BitTree(t *testing.T) {
 	assert.Equal(t, network.String(), getNetwork.String(), "IPv4-mapped lookup")
 }
 
+func TestGetMatchesReaderWithoutIPv4Aliasing(t *testing.T) {
+	addr := netip.MustParseAddr("::ffff:1.2.3.4")
+	value := mmdbtype.String("value")
+	for _, test := range []struct {
+		name   string
+		insert func(*Tree) error
+		want   mmdbtype.DataType
+	}{
+		{
+			name: "range over the IPv4-mapped addresses",
+			insert: func(tree *Tree) error {
+				return tree.InsertRange(
+					netip.MustParseAddr("::fffe:0:1"),
+					netip.MustParseAddr("::1:0:0:5"),
+					value,
+				)
+			},
+			want: value,
+		},
+		{
+			name: "IPv4-mapped prefix",
+			insert: func(tree *Tree) error {
+				return tree.Insert(netip.MustParsePrefix("::ffff:0:0/96"), value)
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tree, err := New(Options{DisableIPv4Aliasing: true, IncludeReservedNetworks: true})
+			require.NoError(t, err)
+			require.NoError(t, test.insert(tree))
+
+			reader, err := maxminddb.OpenBytes(writeTreeBytes(t, tree))
+			require.NoError(t, err)
+			result := reader.Lookup(addr)
+			require.NoError(t, result.Err())
+			require.Equal(t, test.want != nil, result.Found())
+
+			network, got := tree.Get(addr)
+			require.Equal(t, test.want, got)
+			require.Equal(t, result.Prefix(), network)
+
+			// IPv4 lookups do not depend on aliasing.
+			_, got = tree.Get(netip.MustParseAddr("1.2.3.4"))
+			require.NotEqual(t, test.want, got)
+		})
+	}
+}
+
 func TestGetThroughIPv4AliasInCompressedPath(t *testing.T) {
 	tree, err := New(Options{DatabaseType: "mmdbwriter-alias-path"})
 	require.NoError(t, err)
