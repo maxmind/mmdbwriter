@@ -863,6 +863,9 @@ func TestTreeInsertRangeIgnoresZones(t *testing.T) {
 	want := insert(start, end)
 	require.Equal(t, want, insert(start.WithZone("eth0"), end))
 	require.Equal(t, want, insert(start, end.WithZone("eth1")))
+
+	// Equal addresses compare by zone, so a zoned start sorts after the end.
+	require.Equal(t, insert(start, start), insert(start.WithZone("eth0"), start))
 }
 
 func TestTreeInsertRangePureFuncNonPrefixAligned(t *testing.T) {
