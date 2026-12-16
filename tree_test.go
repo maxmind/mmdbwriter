@@ -976,6 +976,24 @@ func TestTreeInsertRangeSkipsAliasedNetworks(t *testing.T) {
 	)
 }
 
+func TestTreeInsertRangeReturnsCallbackNetworkError(t *testing.T) {
+	tree, err := New(Options{IncludeReservedNetworks: true})
+	require.NoError(t, err)
+
+	// The callback's error has the shape of an error for a skipped network.
+	network := netip.MustParsePrefix("10.0.0.0/8")
+	callbackErr := &ReservedNetworkError{InsertedNetwork: network, ReservedNetwork: network}
+	err = tree.InsertRangeFunc(
+		netip.MustParseAddr("9.0.0.1"),
+		netip.MustParseAddr("11.0.0.5"),
+		mmdbtype.String("value"),
+		func(mmdbtype.DataType, mmdbtype.DataType, inserter.Metadata) (mmdbtype.DataType, error) {
+			return nil, callbackErr
+		},
+	)
+	require.ErrorIs(t, err, callbackErr)
+}
+
 func TestTreeInsertRangeIntoReservedNetwork(t *testing.T) {
 	for _, test := range []struct {
 		name  string

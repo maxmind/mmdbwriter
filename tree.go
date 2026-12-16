@@ -860,18 +860,14 @@ func (t *Tree) insertRange(
 	}
 	// The defer is the panic-safety net, as in insert.
 	defer iRec.releaseResolved()
+	// Skip a reserved or aliased network inside the range, as insert does for
+	// one inside a wider prefix. If it is the whole range, return its error.
+	iRec.skipBlocked = !isPrefixRange(start, end)
 	for subnet := range rangePrefixes(start, end) {
 		err = t.insertPrepared(subnet, iRec)
-		if err == nil {
-			continue
-		}
-		// Skip a reserved or aliased network inside the range, as insert does
-		// for one inside a wider prefix.
-		wholeRange := subnet.Addr() == start && subnet.Contains(end)
-		if wholeRange || !isBlockedNetwork(err) {
+		if err != nil {
 			break
 		}
-		err = nil
 	}
 	return t.finishInsert(iRec, err)
 }
@@ -909,6 +905,14 @@ func (t *Tree) normalizeRange(
 		return zero, zero, errors.New("start & end IPs did not give valid range")
 	}
 	return start, end, nil
+}
+
+// isPrefixRange reports whether [start, end] is exactly one prefix.
+func isPrefixRange(start, end netip.Addr) bool {
+	for subnet := range rangePrefixes(start, end) {
+		return subnet.Contains(end)
+	}
+	return false
 }
 
 // rangePrefixes covers [start, end] with the fewest prefixes in address order.
@@ -958,18 +962,6 @@ func rangePrefixes(start, end netip.Addr) iter.Seq[netip.Prefix] {
 			}
 		}
 	}
-}
-
-// isBlockedNetwork reports whether err is for an insert of exactly a reserved
-// or aliased network, not an insert inside one.
-func isBlockedNetwork(err error) bool {
-	if reserved, ok := errors.AsType[*ReservedNetworkError](err); ok {
-		return reserved.InsertedNetwork == reserved.ReservedNetwork
-	}
-	if aliased, ok := errors.AsType[*AliasedNetworkError](err); ok {
-		return aliased.InsertedNetwork == aliased.AliasedNetwork
-	}
-	return false
 }
 
 func (t *Tree) insertStringNetwork(

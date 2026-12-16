@@ -122,6 +122,9 @@ type insertRecord struct {
 	// nothing.
 	splitDepth uint8
 	memoSet    bool
+	// skipBlocked makes a range insert skip a subnet that is exactly a
+	// reserved or aliased network. insertRange sets it once for the range.
+	skipBlocked bool
 }
 
 // resolveValue returns the reference for a record and whether the caller owns
@@ -554,22 +557,20 @@ func (iRec *insertRecord) insertRecord(
 		r.recordType = recordTypeNode
 		return iRec.mergeChildrenAfterInsert(r, iRec.insertNode(r.nodeIndex, newDepth))
 	case recordTypeReserved:
-		if iRec.prefixLen >= newDepth {
-			return newReservedNetworkError(
-				iRec.ip,
-				newDepth,
-				iRec.prefixLen,
-				iRec.tree.treeDepth,
-				iRec.insertedAs4,
-			)
+		if iRec.skipsBlocked(newDepth) {
+			// Leave the reserved record as it is, and do not report it to an
+			// inserter.
+			return nil
 		}
-		// We are inserting a network that contains a reserved network. Leave
-		// the reserved record as it is, and do not report it to an inserter.
-		return nil
+		return newReservedNetworkError(
+			iRec.ip,
+			newDepth,
+			iRec.prefixLen,
+			iRec.tree.treeDepth,
+			iRec.insertedAs4,
+		)
 	case recordTypeAlias:
-		if iRec.prefixLen < newDepth {
-			// Do nothing. We are inserting a network that contains an aliased
-			// network. We silently ignore.
+		if iRec.skipsBlocked(newDepth) {
 			return nil
 		}
 		// attempting to insert _into_ an aliased network
@@ -644,6 +645,13 @@ func (iRec *insertRecord) maybeMergeChildren(r *record) error {
 	default:
 		return fmt.Errorf("merging record type %d is not implemented", child0.recordType)
 	}
+}
+
+// skipsBlocked reports whether the insert leaves a reserved or aliased record
+// at depth as it is. That is the case if the inserted network contains the
+// record's network, or if a range insert has it as one of its subnets.
+func (iRec *insertRecord) skipsBlocked(depth int) bool {
+	return iRec.prefixLen < depth || (iRec.skipBlocked && iRec.prefixLen == depth)
 }
 
 func (t *Tree) getNode(
