@@ -2902,7 +2902,7 @@ func TestLoadRejectsUnsupportedMetadataDimensions(t *testing.T) {
 		_, err := Load(path, Options{IncludeReservedNetworks: true})
 
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "unsupported IPVersion: 5")
+		assert.Contains(t, err.Error(), "unsupported IP version: 5")
 		assert.Contains(t, err.Error(), path,
 			"the error does not say which database failed")
 	})
@@ -2913,7 +2913,7 @@ func TestLoadRejectsUnsupportedMetadataDimensions(t *testing.T) {
 		_, err := Load(path, Options{IncludeReservedNetworks: true})
 
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "unsupported record_size in metadata: 20")
+		assert.Contains(t, err.Error(), "unsupported record size: 20")
 		assert.Contains(t, err.Error(), path,
 			"the error does not say which database failed")
 	})
@@ -2924,7 +2924,7 @@ func TestLoadRejectsUnsupportedMetadataDimensions(t *testing.T) {
 		_, err := Load(path, Options{IncludeReservedNetworks: true})
 
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "unsupported record_size in metadata: 0")
+		assert.Contains(t, err.Error(), "unsupported record size: 0")
 		assert.Contains(t, err.Error(), path,
 			"the error does not say which database failed")
 	})
@@ -2935,10 +2935,12 @@ func TestLoadRejectsUnsupportedMetadataDimensions(t *testing.T) {
 		_, err := Load(path, Options{IncludeReservedNetworks: true})
 
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "unsupported ip_version in metadata: 0")
+		assert.Contains(t, err.Error(), "unsupported IP version: 0")
 	})
 
-	t.Run("explicit options bypass the ip_version metadata", func(t *testing.T) {
+	// The reader rejects the metadata when it opens the database, so explicit
+	// options cannot replace an unsupported ip_version.
+	t.Run("explicit options do not bypass the ip_version metadata", func(t *testing.T) {
 		path := writeMetadataPatchedDB(t, "ip_version", 5)
 
 		_, err := Load(path, Options{
@@ -2947,7 +2949,8 @@ func TestLoadRejectsUnsupportedMetadataDimensions(t *testing.T) {
 			IncludeReservedNetworks: true,
 		})
 
-		require.NoError(t, err)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unsupported IP version: 5")
 	})
 
 	// The reader reads the source tree with the source size, so an explicit
@@ -2961,7 +2964,7 @@ func TestLoadRejectsUnsupportedMetadataDimensions(t *testing.T) {
 		})
 
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "unsupported record_size in metadata: 20")
+		assert.Contains(t, err.Error(), "unsupported record size: 20")
 	})
 }
 
